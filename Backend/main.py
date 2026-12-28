@@ -1,8 +1,11 @@
 import os
 from dotenv import load_dotenv
+import httpx
 import requests
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError
 from pydantic import BaseModel
 
 from Route.auth import router as auth_router
@@ -36,6 +39,24 @@ app.include_router(sessions_router)
 app.include_router(messages_router)
 app.include_router(journals_router)
 app.include_router(analytics_router)
+
+
+@app.exception_handler(httpx.RequestError)
+async def supabase_connection_error_handler(_request: Request, exc: httpx.RequestError):
+    """Return CORS-safe JSON 503 when Supabase cannot be reached (e.g. DNS or network failure)."""
+    return JSONResponse(
+        status_code=503,
+        content={"detail": f"Database service unreachable: {exc}"},
+    )
+
+
+@app.exception_handler(APIError)
+async def supabase_api_error_handler(_request: Request, exc: APIError):
+    """Return structured JSON when PostgREST/Supabase rejects a query."""
+    return JSONResponse(
+        status_code=502,
+        content={"detail": f"Database query failed: {exc.message or str(exc)}"},
+    )
 
 
 @app.get("/")

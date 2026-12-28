@@ -3,6 +3,7 @@ import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import bcrypt
+import httpx
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, HTTPException
 from Schema.Schema import SignUpRequest, SignInRequest, ChangePasswordRequest
@@ -163,6 +164,9 @@ def heartbeat(log_id: int):
             "last_seen_at": datetime.now(timezone.utc).isoformat()
         }).eq("id", log_id).execute()
         return {"active": True}
+    except httpx.RequestError as e:
+        print(f"[heartbeat] database unreachable: {e}")
+        return {"active": True, "warning": f"Database unreachable — heartbeat skipped ({e})"}
     except Exception as e:
         error_str = str(e)
         print(f"[heartbeat] error: {error_str}")

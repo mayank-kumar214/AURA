@@ -1,14 +1,16 @@
-from huggingface_hub import InferenceClient
 from transformers import pipeline
-from config import HF_TOKEN
 
-# Emotion model via Hugging Face Inference API
-emotion_client = InferenceClient(
-    model="SamLowe/roberta-base-go_emotions",
-    token=HF_TOKEN
+# Emotion model (28 GoEmotions categories) loaded locally to avoid paid HF router calls
+EMOTION_MODEL = "SamLowe/roberta-base-go_emotions"
+
+emotion_classifier = pipeline(
+    task="text-classification",
+    model=EMOTION_MODEL,
+    tokenizer=EMOTION_MODEL,
+    truncation=True,
 )
 
-# Stress / mental-health classifier loaded locally to avoid provider routing issues
+# Stress / mental-health classifier loaded locally
 # Pick one of these models:
 #   - "ourafla/mental-health-bert-finetuned"
 #   - "dsuram/distilbert-mentalhealth-classifier"
@@ -18,23 +20,20 @@ stress_classifier = pipeline(
     task="text-classification",
     model=STRESS_MODEL,
     tokenizer=STRESS_MODEL,
-    truncation=True
+    truncation=True,
 )
+
 
 def detect_emotion(text: str) -> dict:
     """Evaluates text against GoEmotions categories."""
     try:
-        results = emotion_client.text_classification(text)
-
-        # InferenceClient may return objects with attributes or dict-like items,
-        # so handle both safely.
+        results = emotion_classifier(text)
         top = results[0]
-        label = top["label"] if isinstance(top, dict) else top.label
-        score = top["score"] if isinstance(top, dict) else top.score
-
-        return {"emotion": label, "emotion_score": float(score)}
-    except Exception:
+        return {"emotion": top["label"], "emotion_score": float(top["score"])}
+    except Exception as e:
+        print(f"  [EMOTION ERROR] {type(e).__name__}: {e}")
         return {"emotion": "neutral", "emotion_score": 0.0}
+
 
 STRESS_LABELS = {
     "LABEL_0": "Anxiety",
@@ -42,6 +41,7 @@ STRESS_LABELS = {
     "LABEL_2": "Normal",
     "LABEL_3": "Suicidal",
 }
+
 
 def detect_stress(text: str) -> dict:
     """Evaluates text for mental distress indicators using a fine-tuned classifier."""
@@ -51,5 +51,6 @@ def detect_stress(text: str) -> dict:
         raw_label = top["label"]
         label = STRESS_LABELS.get(raw_label, raw_label)
         return {"stress_level": label, "stress_score": float(top["score"])}
-    except Exception:
+    except Exception as e:
+        print(f"  [STRESS ERROR] {type(e).__name__}: {e}")
         return {"stress_level": "unknown", "stress_score": 0.0}

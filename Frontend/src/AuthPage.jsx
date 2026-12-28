@@ -663,7 +663,7 @@ function AuthSection({ onLoginSuccess }) {
         })
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         if (response.status === 401 && data.detail === "User not found") {
@@ -720,7 +720,7 @@ function AuthSection({ onLoginSuccess }) {
         })
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         if (data.detail === "User already exists") {

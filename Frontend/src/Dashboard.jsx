@@ -1310,6 +1310,7 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
   const [messages,        setMessages]        = useState([]);
   const [input,           setInput]           = useState('');
   const [isTyping,        setIsTyping]        = useState(false);
+  const [chatError,       setChatError]       = useState('');
   const [sessions,        setSessions]        = useState([]);
   const [activeSessionId, setActiveSessionId] = useState(null);
   const messagesEndRef = useRef(null);
@@ -1598,8 +1599,9 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
     const loadSessions = async () => {
       try {
         const res = await fetch(`${BACKEND_URL}/sessions/user/${user.id}`);
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (res.ok && data.sessions) {
+          setChatError('');
           const activity = loadSessionActivity(user.id);
           sessionActivityRef.current = activity;
 
@@ -1617,9 +1619,12 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
           } else if (storedId) {
             sessionStorage.removeItem(SESSION_STORAGE_KEY(user.id));
           }
+        } else {
+          setChatError(typeof data.detail === 'string' ? data.detail : `Could not load sessions (${res.status}).`);
         }
       } catch (err) {
         console.error("Failed to load sessions:", err);
+        setChatError("Could not connect to the backend server.");
       } finally {
         hasRestoredSessionRef.current = true;
       }
@@ -1643,7 +1648,7 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
     const loadHistory = async () => {
       try {
         const res = await fetch(`${BACKEND_URL}/history/${activeSessionId}`);
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (res.ok && data.messages) {
           const formatted = data.messages
             .filter(m => m.content && !m.content.startsWith('[HIDDEN]'))
@@ -1663,9 +1668,12 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
             })));
             commitAutoTitle(activeSessionId, newTitle, sessionsRef, setSessions, manualRenameRef);
           }
+        } else if (!res.ok) {
+          setChatError(typeof data.detail === 'string' ? data.detail : `Failed to load chat history (${res.status}).`);
         }
       } catch (err) {
         console.error("Failed to load history:", err);
+        setChatError("Could not load chat history from the server.");
       }
     };
     loadHistory();
@@ -1692,6 +1700,7 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
 
   const sendChatMessage = useCallback(async (messageText, isHidden = false) => {
     if (!messageText.trim()) return;
+    setChatError('');
     let currentSessionId = activeSessionId;
     if (!currentSessionId) {
       try {
@@ -1700,7 +1709,7 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ user_id: user.id, title: "New Chat" })
         });
-        const sessData = await sessRes.json();
+        const sessData = await sessRes.json().catch(() => ({}));
         if (sessRes.ok && sessData.session?.length > 0) {
           currentSessionId = sessData.session[0].id;
           justCreatedSessionRef.current = true;
@@ -1708,8 +1717,21 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
           setSessions(prev => [sessData.session[0], ...prev]);
           sessionsRef.current = [sessData.session[0], ...sessionsRef.current];
           touchSessionActivity(currentSessionId);
-        } else { console.error("Could not create chat session"); return; }
-      } catch (err) { console.error("Session creation failed:", err); return; }
+        } else {
+          const detail = typeof sessData.detail === 'string'
+            ? sessData.detail
+            : `Could not create chat session (HTTP ${sessRes.status}).`;
+          console.error("Could not create chat session:", detail);
+          setChatError(detail);
+          if (!isHidden) setInput(prev => prev || messageText);
+          return;
+        }
+      } catch (err) {
+        console.error("Session creation failed:", err);
+        setChatError("Could not reach the backend to start a new chat.");
+        if (!isHidden) setInput(prev => prev || messageText);
+        return;
+      }
     } else {
       touchSessionActivity(currentSessionId);
     }
@@ -1726,7 +1748,7 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_id: currentSessionId, user_id: user.id, content: messageText })
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (response.ok && data.reply?.response) {
         setMessages(prev => [...prev, { id: Date.now() + 1, text: data.reply.response, isBot: true, reaction: null }]);
 
@@ -1737,10 +1759,11 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
           commitAutoTitle(currentSessionId, newTitle, sessionsRef, setSessions, manualRenameRef);
         }
       } else {
-        throw new Error(typeof data.detail === 'string' ? data.detail : 'Chat failure');
+        throw new Error(typeof data.detail === 'string' ? data.detail : `Chat failure (HTTP ${response.status})`);
       }
     } catch (err) {
       console.error("Chat error:", err);
+      setChatError(err.message || "Failed to send message.");
       setMessages(prev => prev.filter(m => m.id !== userMsgId));
       setMessages(prev => [...prev, { id: Date.now() + 1, text: "I'm here with you, even when the connection feels shaky. What's on your mind?", isBot: true, reaction: null }]);
     } finally {
@@ -2291,6 +2314,18 @@ export default function Dashboard({ user, onLogout, onNavigate }) {
                     style={{ background: 'var(--bg-prompt-chip)', color: 'var(--text-primary)', border: '1px solid var(--menu-border)' }}
                   >{prompt}</button>
                 ))}
+              </div>
+            )}
+
+            {chatError && (
+              <div className="mx-3 md:mx-4 mb-1 px-4 py-2 rounded-2xl text-xs font-medium flex items-center justify-between gap-3 relative z-10 shadow-sm" style={{ background: '#FEE2E2', color: '#991B1B', border: '1px solid #FCA5A5' }}>
+                <span className="truncate">⚠️ {chatError}</span>
+                <button
+                  type="button"
+                  onClick={() => setChatError('')}
+                  className="flex-shrink-0 font-bold hover:opacity-70"
+                  aria-label="Dismiss error"
+                >✕</button>
               </div>
             )}
 

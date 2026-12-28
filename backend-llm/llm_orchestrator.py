@@ -1,7 +1,7 @@
-from huggingface_hub import InferenceClient
-from config import HF_TOKEN
+import httpx
+from config import GROQ_API_KEY, GROQ_MODEL
 
-chat_client = InferenceClient(model="meta-llama/Llama-3.3-70B-Instruct", token=HF_TOKEN)
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 # Emotional strategy map — covers all 28 GoEmotions categories
 EMOTION_STRATEGIES = {
@@ -102,10 +102,10 @@ ANTI_PATTERNS = (
 # ─── Per-Tier Sampling Parameters ───────────────────────────────────────────
 
 TIER_PARAMS = {
-    "crisis":   {"temperature": 0.4, "top_p": 0.85, "max_tokens": 300},
-    "support":  {"temperature": 0.6, "top_p": 0.9,  "max_tokens": 350},
-    "neutral":  {"temperature": 0.7, "top_p": 0.9,  "max_tokens": 400},
-    "positive": {"temperature": 0.85, "top_p": 0.95, "max_tokens": 400},
+    "crisis":   {"temperature": 0.4,  "top_p": 0.85, "max_tokens": 350},
+    "support":  {"temperature": 0.6,  "top_p": 0.9,  "max_tokens": 400},
+    "neutral":  {"temperature": 0.7,  "top_p": 0.9,  "max_tokens": 450},
+    "positive": {"temperature": 0.85, "top_p": 0.95, "max_tokens": 450},
 }
 
 
@@ -150,13 +150,28 @@ def generate_buddy_response(
     params = TIER_PARAMS.get(tier, TIER_PARAMS["neutral"])
 
     try:
-        response = chat_client.chat_completion(
-            messages,
-            max_tokens=params["max_tokens"],
-            temperature=params["temperature"],
-            top_p=params["top_p"],
+        resp = httpx.post(
+            GROQ_API_URL,
+            headers={
+                "Authorization": f"Bearer {GROQ_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": GROQ_MODEL,
+                "messages": messages,
+                "max_completion_tokens": params["max_tokens"],
+                "temperature": params["temperature"],
+                "top_p": params["top_p"],
+                "reasoning_effort": "low",
+            },
+            timeout=30.0,
         )
-        return response.choices[0].message.content
+        resp.raise_for_status()
+        data = resp.json()
+        content = (data["choices"][0]["message"].get("content") or "").strip()
+        if not content:
+            raise ValueError("Empty content returned by LLM")
+        return content
     except Exception as e:
         print(f"  [LLM ERROR] {type(e).__name__}: {e}")
         return "I'm here with you. Can you tell me a bit more about what's going on?"
